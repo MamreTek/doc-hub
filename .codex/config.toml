@@ -1,0 +1,29 @@
+[project]
+name = "doc-hub"
+language = "python"
+provider = "github"
+repository = "https://github.com/MamreTek/doc-hub"
+
+[requirements]
+path = "/home/anolis/project/MamreTek/requirements/doc-hub"
+id_pattern = "REQ-[0-9]{3}"
+directory_pattern = "REQ-[0-9]{3}-[a-z0-9-]+"
+plan_file = "plan.md"
+status_values = ["planned", "in-progress", "blocked", "completed"]
+
+[issues]
+provider = "github"
+repository = "https://github.com/MamreTek/doc-hub"
+require_requirement_link = true
+require_acceptance_criteria = true
+require_verification = true
+close_only_after_verification = true
+labels = ["requirement", "implementation", "bug", "documentation"]
+
+[workflow]
+plan_skill = "product"
+build_skill = "dev"
+review_skill = "m-review"
+branch_pattern = "issue/{issue_number}"
+preserve_unrelated_changes = true
+require_tests_for_code_changes = true

@@ -1,0 +1,1 @@
+"""Document Hub application."""
