@@ -7,6 +7,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     Numeric,
     String,
@@ -126,6 +127,23 @@ class DocumentField(Base, Timestamped):
     review_status: Mapped[str] = mapped_column(String(30), default="unreviewed")
 
 
+class FieldRevision(Base):
+    __tablename__ = "field_revisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "field_id"], ["document_fields.tenant_id", "document_fields.id"]
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
+    field_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    previous_value: Mapped[dict] = mapped_column(JSONB)
+    final_value: Mapped[dict] = mapped_column(JSONB)
+    reason: Mapped[str] = mapped_column(Text)
+    actor_membership_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenant_memberships.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Issue(Base, Timestamped):
     __tablename__ = "validation_issues"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -136,6 +154,25 @@ class Issue(Base, Timestamped):
     message: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="open")
     resolution_note: Mapped[str | None] = mapped_column(Text)
+
+
+class DocumentRelation(Base, Timestamped):
+    __tablename__ = "document_relations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "source_document_id"], ["documents.tenant_id", "documents.id"]
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "target_document_id"], ["documents.tenant_id", "documents.id"]
+        ),
+        UniqueConstraint("tenant_id", "source_document_id", "target_document_id", "relation_type"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
+    source_document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    target_document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    relation_type: Mapped[str] = mapped_column(String(60))
+    metadata_json: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
 
 
 class Job(Base, Timestamped):

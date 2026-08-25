@@ -1,11 +1,13 @@
 import uuid
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -17,13 +19,14 @@ from app.models import (
     Document,
     DocumentField,
     ExportJob,
+    FieldRevision,
     Issue,
     Job,
     Membership,
     StoredFile,
     User,
 )
-from app.security import verify_password
+from app.security import signed_download_token, verify_download_token, verify_password
 from app.services import csv_export, validate_upload
 from app.storage import LocalStorage
 
@@ -110,13 +113,68 @@ def logout(request: Request):
     return RedirectResponse("/login", 303)
 
 
-def dashboard_data(session: Session, membership: Membership) -> dict:
-    documents = session.scalars(
-        select(Document)
-        .where(Document.tenant_id == membership.tenant_id)
-        .order_by(Document.created_at.desc())
-        .limit(20)
-    ).all()
+def dashboard_data(
+    session: Session,
+    membership: Membership,
+    query: str = "",
+    status: str = "",
+    currency: str = "",
+    date_from: date | None = None,
+    date_to: date | None = None,
+    amount_min: Decimal | None = None,
+    amount_max: Decimal | None = None,
+) -> dict:
+    statement = select(Document).where(Document.tenant_id == membership.tenant_id)
+    field_filters = []
+    if query:
+        field_filters.append(
+            and_(
+                DocumentField.field_key.in_(["invoice_number", "issuer", "recipient", "reference"]),
+                DocumentField.normalized_text.ilike(f"%{query}%"),
+            )
+        )
+    if currency:
+        field_filters.append(
+            and_(
+                DocumentField.field_key == "currency",
+                func.upper(DocumentField.normalized_text) == currency.upper(),
+            )
+        )
+    if date_from:
+        field_filters.append(
+            and_(
+                DocumentField.field_key == "invoice_date",
+                DocumentField.normalized_date >= date_from,
+            )
+        )
+    if date_to:
+        field_filters.append(
+            and_(
+                DocumentField.field_key == "invoice_date",
+                DocumentField.normalized_date <= date_to,
+            )
+        )
+    if amount_min is not None:
+        field_filters.append(
+            and_(DocumentField.field_key == "total", DocumentField.normalized_decimal >= amount_min)
+        )
+    if amount_max is not None:
+        field_filters.append(
+            and_(DocumentField.field_key == "total", DocumentField.normalized_decimal <= amount_max)
+        )
+    for condition in field_filters:
+        statement = statement.where(
+            select(DocumentField.id)
+            .where(
+                DocumentField.tenant_id == membership.tenant_id,
+                DocumentField.document_id == Document.id,
+                condition,
+            )
+            .exists()
+        )
+    if status:
+        statement = statement.where(Document.status == status)
+    documents = session.scalars(statement.order_by(Document.created_at.desc()).limit(50)).all()
     return {
         "documents": documents,
         "count": session.scalar(
@@ -129,6 +187,15 @@ def dashboard_data(session: Session, membership: Membership) -> dict:
             .select_from(Issue)
             .where(Issue.tenant_id == membership.tenant_id, Issue.status == "open")
         ),
+        "filters": {
+            "query": query,
+            "status": status,
+            "currency": currency,
+            "date_from": date_from,
+            "date_to": date_to,
+            "amount_min": amount_min,
+            "amount_max": amount_max,
+        },
     }
 
 
@@ -138,11 +205,27 @@ def root(request: Request):
 
 
 @app.get("/portal", response_class=HTMLResponse)
-def portal(request: Request, value: tuple[Session, Membership] = Depends(context)):
+def portal(
+    request: Request,
+    q: str = "",
+    status: str = "",
+    currency: str = "",
+    date_from: date | None = None,
+    date_to: date | None = None,
+    amount_min: Decimal | None = None,
+    amount_max: Decimal | None = None,
+    value: tuple[Session, Membership] = Depends(context),
+):
     return templates.TemplateResponse(
         request,
         "dashboard.html",
-        {**dashboard_data(*value), "mode": "portal", "membership": value[1]},
+        {
+            **dashboard_data(
+                *value, q, status, currency, date_from, date_to, amount_min, amount_max
+            ),
+            "mode": "portal",
+            "membership": value[1],
+        },
     )
 
 
@@ -237,10 +320,174 @@ def document_detail(
         select(DocumentField).where(DocumentField.document_id == document.id)
     ).all()
     issues = session.scalars(select(Issue).where(Issue.document_id == document.id)).all()
+    field_ids = [field.id for field in fields]
+    revisions = (
+        session.scalars(
+            select(FieldRevision)
+            .where(
+                FieldRevision.tenant_id == membership.tenant_id,
+                FieldRevision.field_id.in_(field_ids),
+            )
+            .order_by(FieldRevision.created_at.desc())
+        ).all()
+        if field_ids
+        else []
+    )
+    source_token = signed_download_token(
+        str(document.original_file_id), str(membership.tenant_id), settings.session_secret
+    )
     return templates.TemplateResponse(
         request,
         "detail.html",
-        {"document": document, "fields": fields, "issues": issues, "membership": membership},
+        {
+            "document": document,
+            "fields": fields,
+            "issues": issues,
+            "revisions": revisions,
+            "source_token": source_token,
+            "membership": membership,
+        },
+    )
+
+
+def field_value(field: DocumentField) -> dict[str, str | None]:
+    return {
+        "text": field.normalized_text,
+        "decimal": str(field.normalized_decimal) if field.normalized_decimal is not None else None,
+        "date": field.normalized_date.isoformat() if field.normalized_date else None,
+        "review_status": field.review_status,
+    }
+
+
+@app.post("/documents/{document_id}/fields/{field_id}")
+def revise_field(
+    document_id: uuid.UUID,
+    field_id: uuid.UUID,
+    normalized_value: str = Form(),
+    reason: str = Form(min_length=3),
+    value: tuple[Session, Membership] = Depends(require("operator", "reviewer", "system_admin")),
+):
+    session, membership = value
+    field = session.scalar(
+        select(DocumentField)
+        .join(Document, Document.id == DocumentField.document_id)
+        .where(
+            DocumentField.id == field_id,
+            DocumentField.document_id == document_id,
+            DocumentField.tenant_id == membership.tenant_id,
+            Document.tenant_id == membership.tenant_id,
+        )
+    )
+    if not field:
+        raise HTTPException(404)
+    previous = field_value(field)
+    field.normalized_text = None
+    field.normalized_decimal = None
+    field.normalized_date = None
+    try:
+        decimal_fields = {
+            "subtotal",
+            "discount",
+            "tax",
+            "surcharge",
+            "total",
+            "quantity",
+            "unit_price",
+            "line_total",
+        }
+        if field.field_key in decimal_fields:
+            field.normalized_decimal = Decimal(normalized_value) if normalized_value else None
+        elif field.field_key in {"invoice_date", "due_date"}:
+            field.normalized_date = (
+                date.fromisoformat(normalized_value) if normalized_value else None
+            )
+        else:
+            field.normalized_text = normalized_value or None
+    except (InvalidOperation, ValueError) as exc:
+        raise HTTPException(400, "Value does not match the field type") from exc
+    field.review_status = "corrected"
+    revision = FieldRevision(
+        tenant_id=membership.tenant_id,
+        field_id=field.id,
+        previous_value=previous,
+        final_value=field_value(field),
+        reason=reason,
+        actor_membership_id=membership.id,
+    )
+    session.add(revision)
+    session.add(
+        AuditLog(
+            tenant_id=membership.tenant_id,
+            actor_membership_id=membership.id,
+            action="field.corrected",
+            resource_type="document_field",
+            resource_id=field.id,
+            metadata_json={"reason": reason},
+        )
+    )
+    session.commit()
+    return RedirectResponse(f"/documents/{document_id}", 303)
+
+
+@app.post("/documents/{document_id}/issues/{issue_id}/resolve")
+def resolve_issue(
+    document_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    resolution_note: str = Form(min_length=3),
+    value: tuple[Session, Membership] = Depends(
+        require("tenant_admin", "reviewer", "system_admin")
+    ),
+):
+    session, membership = value
+    issue = session.scalar(
+        select(Issue).where(
+            Issue.id == issue_id,
+            Issue.document_id == document_id,
+            Issue.tenant_id == membership.tenant_id,
+        )
+    )
+    if not issue:
+        raise HTTPException(404)
+    issue.status = "resolved"
+    issue.resolution_note = resolution_note
+    session.add(
+        AuditLog(
+            tenant_id=membership.tenant_id,
+            actor_membership_id=membership.id,
+            action="issue.resolved",
+            resource_type="validation_issue",
+            resource_id=issue.id,
+            metadata_json={"resolution_note": resolution_note},
+        )
+    )
+    session.commit()
+    return RedirectResponse(f"/documents/{document_id}", 303)
+
+
+@app.get("/files/{file_id}/download")
+def download_source(
+    file_id: uuid.UUID,
+    token: str,
+    value: tuple[Session, Membership] = Depends(context),
+):
+    session, membership = value
+    payload = verify_download_token(
+        token, settings.session_secret, settings.download_token_ttl_seconds
+    )
+    tenant_mismatch = payload and payload["tenant_id"] != str(membership.tenant_id)
+    if not payload or payload["file_id"] != str(file_id) or tenant_mismatch:
+        raise HTTPException(403, "Download link is invalid or expired")
+    file = session.scalar(
+        select(StoredFile).where(
+            StoredFile.id == file_id, StoredFile.tenant_id == membership.tenant_id
+        )
+    )
+    if not file:
+        raise HTTPException(404)
+    return Response(
+        storage.read(file.storage_key),
+        media_type=file.content_type,
+        headers={"Content-Disposition": f'inline; filename="{file.original_filename}"'},
     )
 
 
@@ -257,6 +504,8 @@ def confirm_document(
             Document.id == document_id, Document.tenant_id == membership.tenant_id
         )
     )
+    if not document:
+        raise HTTPException(404)
     blockers = session.scalar(
         select(func.count())
         .select_from(Issue)

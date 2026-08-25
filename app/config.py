@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     bootstrap_email: str = "admin@example.com"
     bootstrap_password: str = "change-me-now"
     bootstrap_tenant: str = "Demo Company"
+    download_token_ttl_seconds: int = 300
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

@@ -1,0 +1,12 @@
+input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;margin-top:5px;background:#fff}
+.filters{display:grid;grid-template-columns:2fr repeat(6,1fr);gap:10px;align-items:end;margin-bottom:16px}
+.filters label{font-size:10px;color:var(--muted)}
+.filter-actions,.inline-form,.field-actions{display:flex;gap:8px;align-items:center}
+.filter-actions a{color:var(--muted)}
+.inline-form,.field-actions{margin-top:8px}
+.inline-form input,.field-actions input{margin:0}
+.inline-form button,.field-actions button{white-space:nowrap}
+.field-form{border-bottom:1px solid var(--line);padding-bottom:10px}
+.history{margin-top:16px}
+@media(max-width:1100px){.filters{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:620px){.filters{grid-template-columns:1fr}}

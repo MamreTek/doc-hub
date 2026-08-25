@@ -43,6 +43,12 @@ Use a separate migration/maintenance database role for cross-tenant operations. 
 
 Development stores immutable files in a Docker volume through `LocalStorage`. The storage boundary is intentionally small so an S3-compatible implementation can replace it later. The committed fake extraction provider is deterministic and uses synthetic fixtures only; no customer files or provider credentials belong in the repository.
 
+Authenticated source-file links use tenant-bound, time-limited signatures. The default lifetime is five minutes and can be changed with `DOWNLOAD_TOKEN_TTL_SECONDS`.
+
+## Review and search
+
+The portal filters documents by invoice/party/reference text, status, currency, invoice date, and total range. Operators and reviewers can correct typed fields with a required reason; every correction preserves the previous and final normalized values, actor, and timestamp in append-only field revision records. Authorized reviewers resolve blocking issues before confirmation.
+
 ## Operations
 
 - Migrations: `docker compose run --rm web alembic upgrade head`

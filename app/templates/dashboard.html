@@ -1,1 +1,35 @@
-{% extends "base.html" %}{% block body %}<div class="shell"><aside><div class="brand"><b>DI</b><span>Document Hub<small>{{ 'Operations Console' if mode == 'console' else 'Client Portal' }}</small></span></div><nav><a class="active" href="/{{ mode }}">Overview</a><a href="#documents">All documents</a>{% if mode == 'console' %}<a href="#">Classification</a><a href="#">Recognition review <em>{{ review_count }}</em></a><a href="#">Types & fields</a><a href="#">Settings & audit</a>{% else %}<a href="#upload">Upload documents</a><a href="#">Confirmations <em>{{ review_count }}</em></a><a href="#">Exports</a>{% endif %}</nav><div class="profile">{{ membership.role }}</div></aside><section><header><span>Workspace / Overview</span><div><a class="switch" href="{{ '/portal' if mode == 'console' else '/console' }}">{{ 'Client Portal' if mode == 'console' else 'Operations Console' }}</a><form method="post" action="/logout"><button class="quiet">Sign out</button></form></div></header><main><div class="heading"><div><h1>Document processing overview</h1><p>Monitor uploads, recognition, review, and exports.</p></div><button onclick="document.getElementById('upload').showModal()">Upload documents</button></div><div class="metrics"><article><span>Total documents</span><b>{{ count }}</b></article><article><span>Needs review</span><b>{{ review_count }}</b></article><article><span>Ready to export</span><b>{{ documents|selectattr('status','equalto','confirmed')|list|length }}</b></article><article><span>Tenant isolation</span><b class="green">Active</b></article></div><section class="panel" id="documents"><h2>Recent documents</h2><table><thead><tr><th>Document</th><th>Type</th><th>Status</th><th>Created</th></tr></thead><tbody>{% for item in documents %}<tr><td><a href="/documents/{{ item.id }}">{{ item.id|string|truncate(16) }}</a></td><td>{{ item.predicted_type_code or 'Classifying' }}</td><td><span class="status {{ item.status }}">{{ item.status }}</span></td><td>{{ item.created_at.strftime('%Y-%m-%d %H:%M') }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No documents yet. Upload a synthetic invoice to start.</td></tr>{% endfor %}</tbody></table></section></main></section></div><dialog id="upload"><form method="post" action="/batches" enctype="multipart/form-data"><h2>Upload documents</h2><label>Batch name<input name="name" value="Invoice batch" required></label><label>Files<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png" multiple required></label><p>PDF, JPG, or PNG · up to 20 MB each · 100 files per batch</p><div class="actions"><button type="button" class="secondary" onclick="this.closest('dialog').close()">Cancel</button><button>Upload</button></div></form></dialog>{% endblock %}
+{% extends "base.html" %}
+{% block body %}
+<div class="shell">
+  <aside>
+    <div class="brand"><b>DI</b><span>Document Hub<small>{{ 'Operations Console' if mode == 'console' else 'Client Portal' }}</small></span></div>
+    <nav>
+      <a class="active" href="/{{ mode }}">Overview</a><a href="#documents">All documents</a>
+      {% if mode == 'console' %}<a href="#documents">Classification</a><a href="#documents">Recognition review <em>{{ review_count }}</em></a><a href="#">Types & fields</a><a href="#">Settings & audit</a>
+      {% else %}<a href="#upload">Upload documents</a><a href="#documents">Confirmations <em>{{ review_count }}</em></a><a href="#documents">Exports</a>{% endif %}
+    </nav>
+    <div class="profile">{{ membership.role }}</div>
+  </aside>
+  <section>
+    <header><span>Workspace / Overview</span><div><a class="switch" href="{{ '/portal' if mode == 'console' else '/console' }}">{{ 'Client Portal' if mode == 'console' else 'Operations Console' }}</a><form method="post" action="/logout"><button class="quiet">Sign out</button></form></div></header>
+    <main>
+      <div class="heading"><div><h1>Document processing overview</h1><p>Monitor uploads, recognition, review, and exports.</p></div><button onclick="document.getElementById('upload').showModal()">Upload documents</button></div>
+      <div class="metrics"><article><span>Total documents</span><b>{{ count }}</b></article><article><span>Needs review</span><b>{{ review_count }}</b></article><article><span>Ready to export</span><b>{{ documents|selectattr('status','equalto','confirmed')|list|length }}</b></article><article><span>Tenant isolation</span><b class="green">Active</b></article></div>
+      {% if mode == 'portal' %}
+      <form class="filters panel" method="get" action="/portal">
+        <label>Invoice, issuer, recipient or reference<input name="q" value="{{ filters.query }}" placeholder="Search text"></label>
+        <label>Status<select name="status"><option value="">All</option>{% for value in ['processing','needs_review','ready','confirmed','exported'] %}<option value="{{ value }}" {{ 'selected' if filters.status == value }}>{{ value }}</option>{% endfor %}</select></label>
+        <label>Currency<input name="currency" maxlength="3" value="{{ filters.currency }}" placeholder="USD"></label>
+        <label>Date from<input type="date" name="date_from" value="{{ filters.date_from or '' }}"></label>
+        <label>Date to<input type="date" name="date_to" value="{{ filters.date_to or '' }}"></label>
+        <label>Minimum total<input type="number" step="0.01" name="amount_min" value="{{ filters.amount_min if filters.amount_min is not none else '' }}"></label>
+        <label>Maximum total<input type="number" step="0.01" name="amount_max" value="{{ filters.amount_max if filters.amount_max is not none else '' }}"></label>
+        <div class="filter-actions"><a href="/portal">Clear</a><button>Search</button></div>
+      </form>
+      {% endif %}
+      <section class="panel" id="documents"><h2>{{ 'Search results' if mode == 'portal' else 'Recent documents' }}</h2><table><thead><tr><th>Document</th><th>Type</th><th>Status</th><th>Created</th></tr></thead><tbody>{% for item in documents %}<tr><td><a href="/documents/{{ item.id }}">{{ item.id|string|truncate(16) }}</a></td><td>{{ item.predicted_type_code or 'Classifying' }}</td><td><span class="status {{ item.status }}">{{ item.status }}</span></td><td>{{ item.created_at.strftime('%Y-%m-%d %H:%M') }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No matching documents.</td></tr>{% endfor %}</tbody></table></section>
+    </main>
+  </section>
+</div>
+<dialog id="upload"><form method="post" action="/batches" enctype="multipart/form-data"><h2>Upload documents</h2><label>Batch name<input name="name" value="Invoice batch" required></label><label>Files<input name="files" type="file" accept=".pdf,.jpg,.jpeg,.png" multiple required></label><p>PDF, JPG, or PNG · up to 20 MB each · 100 files per batch</p><div class="actions"><button type="button" class="secondary" onclick="this.closest('dialog').close()">Cancel</button><button>Upload</button></div></form></dialog>
+{% endblock %}

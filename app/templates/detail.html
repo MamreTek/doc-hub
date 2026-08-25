@@ -1,1 +1,26 @@
-{% extends "base.html" %}{% block body %}<div class="shell"><aside><div class="brand"><b>DI</b><span>Document Hub<small>Review</small></span></div><nav><a href="/console">← Back to overview</a></nav></aside><section><header><span>Documents / {{ document.id }}</span></header><main><div class="heading"><div><h1>Document review</h1><p>Parser {{ document.parser_version or 'pending' }}</p></div><span class="status {{ document.status }}">{{ document.status }}</span></div>{% for issue in issues %}<div class="alert">{{ issue.severity }}: {{ issue.message }}</div>{% endfor %}<div class="review"><section class="preview"><h2>Source document</h2><div class="paper">Immutable source file<br><small>Preview rendering is provider-dependent.</small></div></section><section class="panel"><h2>Extracted fields</h2>{% for field in fields %}<label>{{ field.field_key }} <small>{{ (field.confidence * 100)|round|int if field.confidence else 0 }}%</small><input value="{{ field.normalized_text or field.normalized_decimal or field.normalized_date or '' }}"></label>{% else %}<p>Processing has not completed.</p>{% endfor %}<form method="post" action="/documents/{{ document.id }}/confirm"><button>Confirm document</button></form></section></div></main></section></div>{% endblock %}
+{% extends "base.html" %}
+{% block body %}
+<div class="shell">
+  <aside><div class="brand"><b>DI</b><span>Document Hub<small>Review</small></span></div><nav><a href="/console">← Back to overview</a></nav></aside>
+  <section>
+    <header><span>Documents / {{ document.id }}</span><a class="switch" href="/files/{{ document.original_file_id }}/download?token={{ source_token }}" target="_blank">Open source</a></header>
+    <main>
+      <div class="heading"><div><h1>Document review</h1><p>Parser {{ document.parser_version or 'pending' }}</p></div><span class="status {{ document.status }}">{{ document.status }}</span></div>
+      {% for issue in issues %}<div class="alert"><b>{{ issue.severity }}:</b> {{ issue.message }} <span class="status">{{ issue.status }}</span>{% if issue.status == 'open' and membership.role in ['tenant_admin','reviewer','system_admin'] %}<form class="inline-form" method="post" action="/documents/{{ document.id }}/issues/{{ issue.id }}/resolve"><input name="resolution_note" placeholder="Resolution note" minlength="3" required><button>Resolve</button></form>{% endif %}</div>{% endfor %}
+      <div class="review">
+        <section class="preview"><h2>Source document</h2><div class="paper"><div>Immutable source file<br><small>Use “Open source” to inspect the authorized original.</small></div></div></section>
+        <section class="panel"><h2>Extracted fields</h2>
+          {% for field in fields %}
+          <form class="field-form" method="post" action="/documents/{{ document.id }}/fields/{{ field.id }}">
+            <label>{{ field.field_key }} <small>{{ (field.confidence * 100)|round|int if field.confidence else 0 }}% · {{ field.review_status }}</small><input name="normalized_value" value="{{ field.normalized_text or field.normalized_decimal or field.normalized_date or '' }}" {{ 'readonly' if membership.role not in ['operator','reviewer','system_admin'] }}></label>
+            {% if membership.role in ['operator','reviewer','system_admin'] %}<div class="field-actions"><input name="reason" minlength="3" placeholder="Reason for correction" required><button>Save</button></div>{% endif %}
+          </form>
+          {% else %}<p>Processing has not completed.</p>{% endfor %}
+          {% if membership.role in ['tenant_admin','reviewer','system_admin'] %}<form method="post" action="/documents/{{ document.id }}/confirm"><button>Confirm document</button></form>{% endif %}
+        </section>
+      </div>
+      {% if revisions %}<section class="panel history"><h2>Field revision history</h2><table><thead><tr><th>Field</th><th>Previous</th><th>Final</th><th>Reason</th><th>Time</th></tr></thead><tbody>{% for revision in revisions %}<tr><td>{{ revision.field_id|string|truncate(12) }}</td><td>{{ revision.previous_value }}</td><td>{{ revision.final_value }}</td><td>{{ revision.reason }}</td><td>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') }}</td></tr>{% endfor %}</tbody></table></section>{% endif %}
+    </main>
+  </section>
+</div>
+{% endblock %}
