@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <div class="shell">
-  <aside><div class="brand"><b>DI</b><span>Document Hub<small>Review</small></span></div><nav><a href="/console">← Back to overview</a></nav></aside>
+  <aside>{% include '_sidebar.html' %}</aside>
   <section>
     <header><span>Documents / {{ document.id }}</span><a class="switch" href="/files/{{ document.original_file_id }}/download?token={{ source_token }}" target="_blank">Open source</a></header>
     <main>

@@ -49,6 +49,10 @@ Authenticated source-file links use tenant-bound, time-limited signatures. The d
 
 The portal filters documents by invoice/party/reference text, status, currency, invoice date, and total range. Operators and reviewers can correct typed fields with a required reason; every correction preserves the previous and final normalized values, actor, and timestamp in append-only field revision records. Authorized reviewers resolve blocking issues before confirmation.
 
+## Application menus
+
+The customer portal provides dedicated Home, Upload, My Documents, Confirmations, and role-gated Export History pages. The operations Console provides All Documents, Classification Queue, Recognition Review, Document Relationships, Exports, Document Types, and Settings & Audit pages. Navigation items are rendered only for roles that can access their endpoints; optional logistics-specific menus remain hidden.
+
 ## Operations
 
 - Migrations: `docker compose run --rm web alembic upgrade head`

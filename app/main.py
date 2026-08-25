@@ -18,12 +18,15 @@ from app.models import (
     Batch,
     Document,
     DocumentField,
+    DocumentRelation,
+    DocumentType,
     ExportJob,
     FieldRevision,
     Issue,
     Job,
     Membership,
     StoredFile,
+    Tenant,
     User,
 )
 from app.security import signed_download_token, verify_download_token, verify_password
@@ -241,6 +244,406 @@ def console(
     )
 
 
+def workspace_response(
+    request: Request,
+    template_context: dict,
+    page: str,
+    title: str,
+    description: str,
+    mode: str,
+    membership: Membership,
+):
+    return templates.TemplateResponse(
+        request,
+        "workspace.html",
+        {
+            **template_context,
+            "page": page,
+            "title": title,
+            "description": description,
+            "mode": mode,
+            "membership": membership,
+        },
+    )
+
+
+@app.get("/portal/upload", response_class=HTMLResponse)
+def portal_upload(request: Request, value: tuple[Session, Membership] = Depends(context)):
+    return workspace_response(
+        request,
+        {},
+        "upload",
+        "Upload documents",
+        "Create a batch of PDF, JPG, or PNG invoices for asynchronous processing.",
+        "portal",
+        value[1],
+    )
+
+
+@app.get("/portal/documents", response_class=HTMLResponse)
+def portal_documents(request: Request, value: tuple[Session, Membership] = Depends(context)):
+    session, membership = value
+    documents = session.scalars(
+        select(Document)
+        .where(Document.tenant_id == membership.tenant_id)
+        .order_by(Document.created_at.desc())
+        .limit(100)
+    ).all()
+    return workspace_response(
+        request,
+        {"documents": documents},
+        "documents",
+        "My documents",
+        "Browse every document available to your organization.",
+        "portal",
+        membership,
+    )
+
+
+@app.get("/portal/confirmations", response_class=HTMLResponse)
+def portal_confirmations(request: Request, value: tuple[Session, Membership] = Depends(context)):
+    session, membership = value
+    documents = session.scalars(
+        select(Document)
+        .where(
+            Document.tenant_id == membership.tenant_id,
+            Document.status.in_(["needs_review", "ready"]),
+        )
+        .order_by(Document.created_at.desc())
+    ).all()
+    return workspace_response(
+        request,
+        {"documents": documents},
+        "confirmations",
+        "Confirmations",
+        "Review business decisions and confirm documents after blockers are resolved.",
+        "portal",
+        membership,
+    )
+
+
+def export_context(session: Session, membership: Membership) -> dict:
+    exports = session.scalars(
+        select(ExportJob)
+        .where(ExportJob.tenant_id == membership.tenant_id)
+        .order_by(ExportJob.created_at.desc())
+    ).all()
+    return {"exports": exports}
+
+
+@app.get("/portal/exports", response_class=HTMLResponse)
+def portal_exports(
+    request: Request,
+    value: tuple[Session, Membership] = Depends(require("tenant_admin", "system_admin")),
+):
+    return workspace_response(
+        request,
+        export_context(*value),
+        "exports",
+        "Export history",
+        "Create and download immutable exports of confirmed invoices.",
+        "portal",
+        value[1],
+    )
+
+
+def console_documents_by_status(
+    request: Request,
+    value: tuple[Session, Membership],
+    page: str,
+    title: str,
+    description: str,
+    statuses: list[str] | None = None,
+):
+    session, membership = value
+    statement = select(Document).where(Document.tenant_id == membership.tenant_id)
+    if statuses:
+        statement = statement.where(Document.status.in_(statuses))
+    documents = session.scalars(statement.order_by(Document.created_at.desc()).limit(100)).all()
+    template_context = {"documents": documents}
+    if page == "classification":
+        template_context["document_types"] = session.scalars(
+            select(DocumentType)
+            .where(
+                DocumentType.tenant_id == membership.tenant_id,
+                DocumentType.enabled.is_(True),
+            )
+            .order_by(DocumentType.code)
+        ).all()
+    return workspace_response(
+        request,
+        template_context,
+        page,
+        title,
+        description,
+        "console",
+        membership,
+    )
+
+
+console_access = require("operator", "reviewer", "system_admin")
+
+
+@app.get("/console/documents", response_class=HTMLResponse)
+def console_documents(
+    request: Request, value: tuple[Session, Membership] = Depends(console_access)
+):
+    return console_documents_by_status(
+        request, value, "documents", "All documents", "Inspect all tenant processing records."
+    )
+
+
+@app.get("/console/classification", response_class=HTMLResponse)
+def classification_queue(
+    request: Request, value: tuple[Session, Membership] = Depends(console_access)
+):
+    return console_documents_by_status(
+        request,
+        value,
+        "classification",
+        "Classification queue",
+        "Documents waiting for or requiring type classification.",
+        ["processing", "classification_required"],
+    )
+
+
+@app.get("/console/review", response_class=HTMLResponse)
+def recognition_review(
+    request: Request, value: tuple[Session, Membership] = Depends(console_access)
+):
+    return console_documents_by_status(
+        request,
+        value,
+        "review",
+        "Recognition review",
+        "Correct extracted fields and resolve validation findings.",
+        ["needs_review", "ready"],
+    )
+
+
+@app.post("/console/documents/{document_id}/classify")
+def classify_document(
+    document_id: uuid.UUID,
+    type_code: str = Form(),
+    value: tuple[Session, Membership] = Depends(console_access),
+):
+    session, membership = value
+    document = session.scalar(
+        select(Document).where(
+            Document.id == document_id, Document.tenant_id == membership.tenant_id
+        )
+    )
+    document_type = session.scalar(
+        select(DocumentType).where(
+            DocumentType.tenant_id == membership.tenant_id,
+            DocumentType.code == type_code,
+            DocumentType.enabled.is_(True),
+        )
+    )
+    if not document or not document_type:
+        raise HTTPException(404)
+    document.document_type_id = document_type.id
+    document.predicted_type_code = document_type.code
+    document.type_confidence = Decimal("1.0")
+    if document.status == "classification_required":
+        document.status = "needs_review"
+    session.add(
+        AuditLog(
+            tenant_id=membership.tenant_id,
+            actor_membership_id=membership.id,
+            action="document.classified",
+            resource_type="document",
+            resource_id=document.id,
+            metadata_json={"type_code": document_type.code},
+        )
+    )
+    session.commit()
+    return RedirectResponse("/console/classification", 303)
+
+
+@app.get("/console/relationships", response_class=HTMLResponse)
+def relationships_page(
+    request: Request, value: tuple[Session, Membership] = Depends(console_access)
+):
+    session, membership = value
+    relations = session.scalars(
+        select(DocumentRelation)
+        .where(DocumentRelation.tenant_id == membership.tenant_id)
+        .order_by(DocumentRelation.created_at.desc())
+    ).all()
+    documents = session.scalars(
+        select(Document)
+        .where(Document.tenant_id == membership.tenant_id)
+        .order_by(Document.created_at.desc())
+        .limit(100)
+    ).all()
+    return workspace_response(
+        request,
+        {"relations": relations, "documents": documents},
+        "relationships",
+        "Document relationships",
+        "Create generic links between documents without enabling logistics-specific behavior.",
+        "console",
+        membership,
+    )
+
+
+@app.post("/console/relationships")
+def create_relationship(
+    source_document_id: uuid.UUID = Form(),
+    target_document_id: uuid.UUID = Form(),
+    relation_type: str = Form(min_length=3, max_length=60),
+    value: tuple[Session, Membership] = Depends(console_access),
+):
+    session, membership = value
+    if source_document_id == target_document_id:
+        raise HTTPException(400, "A document cannot relate to itself")
+    document_count = session.scalar(
+        select(func.count())
+        .select_from(Document)
+        .where(
+            Document.tenant_id == membership.tenant_id,
+            Document.id.in_([source_document_id, target_document_id]),
+        )
+    )
+    if document_count != 2:
+        raise HTTPException(404, "One or more documents are unavailable")
+    relation = DocumentRelation(
+        tenant_id=membership.tenant_id,
+        source_document_id=source_document_id,
+        target_document_id=target_document_id,
+        relation_type=relation_type,
+    )
+    session.add(relation)
+    session.flush()
+    session.add(
+        AuditLog(
+            tenant_id=membership.tenant_id,
+            actor_membership_id=membership.id,
+            action="document.relationship_created",
+            resource_type="document_relation",
+            resource_id=relation.id,
+        )
+    )
+    session.commit()
+    return RedirectResponse("/console/relationships", 303)
+
+
+@app.get("/console/exports", response_class=HTMLResponse)
+def console_exports(
+    request: Request,
+    value: tuple[Session, Membership] = Depends(require("system_admin")),
+):
+    return workspace_response(
+        request,
+        export_context(*value),
+        "exports",
+        "Exports",
+        "Review immutable export jobs and their result files.",
+        "console",
+        value[1],
+    )
+
+
+@app.get("/console/types", response_class=HTMLResponse)
+def types_page(
+    request: Request,
+    value: tuple[Session, Membership] = Depends(require("system_admin")),
+):
+    session, membership = value
+    document_types = session.scalars(
+        select(DocumentType)
+        .where(DocumentType.tenant_id == membership.tenant_id)
+        .order_by(DocumentType.code)
+    ).all()
+    return workspace_response(
+        request,
+        {"document_types": document_types},
+        "types",
+        "Document types",
+        "Control which document definitions are available to this tenant.",
+        "console",
+        membership,
+    )
+
+
+@app.post("/console/types/{type_id}/toggle")
+def toggle_type(
+    type_id: uuid.UUID,
+    value: tuple[Session, Membership] = Depends(require("system_admin")),
+):
+    session, membership = value
+    document_type = session.scalar(
+        select(DocumentType).where(
+            DocumentType.id == type_id, DocumentType.tenant_id == membership.tenant_id
+        )
+    )
+    if not document_type:
+        raise HTTPException(404)
+    if document_type.code == "invoice" and document_type.enabled:
+        raise HTTPException(409, "The core invoice type cannot be disabled")
+    document_type.enabled = not document_type.enabled
+    session.add(
+        AuditLog(
+            tenant_id=membership.tenant_id,
+            actor_membership_id=membership.id,
+            action="document_type.toggled",
+            resource_type="document_type",
+            resource_id=document_type.id,
+            metadata_json={"enabled": document_type.enabled},
+        )
+    )
+    session.commit()
+    return RedirectResponse("/console/types", 303)
+
+
+@app.get("/console/settings", response_class=HTMLResponse)
+def settings_page(
+    request: Request,
+    value: tuple[Session, Membership] = Depends(require("system_admin")),
+):
+    session, membership = value
+    tenant = session.get(Tenant, membership.tenant_id)
+    audit_logs = session.scalars(
+        select(AuditLog)
+        .where(AuditLog.tenant_id == membership.tenant_id)
+        .order_by(AuditLog.created_at.desc())
+        .limit(100)
+    ).all()
+    return workspace_response(
+        request,
+        {"tenant": tenant, "audit_logs": audit_logs},
+        "settings",
+        "Settings & audit",
+        "Manage retention and inspect append-only tenant activity.",
+        "console",
+        membership,
+    )
+
+
+@app.post("/console/settings/retention")
+def update_retention(
+    data_retention_days: int = Form(ge=30, le=3650),
+    value: tuple[Session, Membership] = Depends(require("system_admin")),
+):
+    session, membership = value
+    tenant = session.get(Tenant, membership.tenant_id)
+    previous = tenant.data_retention_days
+    tenant.data_retention_days = data_retention_days
+    session.add(
+        AuditLog(
+            tenant_id=membership.tenant_id,
+            actor_membership_id=membership.id,
+            action="tenant.retention_updated",
+            resource_type="tenant",
+            resource_id=tenant.id,
+            metadata_json={"previous": previous, "current": data_retention_days},
+        )
+    )
+    session.commit()
+    return RedirectResponse("/console/settings", 303)
+
+
 @app.post("/batches")
 async def upload_batch(
     name: str = Form(),
@@ -336,6 +739,9 @@ def document_detail(
     source_token = signed_download_token(
         str(document.original_file_id), str(membership.tenant_id), settings.session_secret
     )
+    detail_mode = (
+        "console" if membership.role in {"operator", "reviewer", "system_admin"} else "portal"
+    )
     return templates.TemplateResponse(
         request,
         "detail.html",
@@ -346,6 +752,8 @@ def document_detail(
             "revisions": revisions,
             "source_token": source_token,
             "membership": membership,
+            "mode": detail_mode,
+            "page": "review" if detail_mode == "console" else "documents",
         },
     )
 

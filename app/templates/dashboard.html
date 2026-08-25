@@ -1,17 +1,9 @@
 {% extends "base.html" %}
 {% block body %}
 <div class="shell">
-  <aside>
-    <div class="brand"><b>DI</b><span>Document Hub<small>{{ 'Operations Console' if mode == 'console' else 'Client Portal' }}</small></span></div>
-    <nav>
-      <a class="active" href="/{{ mode }}">Overview</a><a href="#documents">All documents</a>
-      {% if mode == 'console' %}<a href="#documents">Classification</a><a href="#documents">Recognition review <em>{{ review_count }}</em></a><a href="#">Types & fields</a><a href="#">Settings & audit</a>
-      {% else %}<a href="#upload">Upload documents</a><a href="#documents">Confirmations <em>{{ review_count }}</em></a><a href="#documents">Exports</a>{% endif %}
-    </nav>
-    <div class="profile">{{ membership.role }}</div>
-  </aside>
+  <aside>{% set page = 'overview' %}{% include '_sidebar.html' %}</aside>
   <section>
-    <header><span>Workspace / Overview</span><div><a class="switch" href="{{ '/portal' if mode == 'console' else '/console' }}">{{ 'Client Portal' if mode == 'console' else 'Operations Console' }}</a><form method="post" action="/logout"><button class="quiet">Sign out</button></form></div></header>
+    <header><span>Workspace / Overview</span><div>{% if membership.role in ['operator','reviewer','system_admin'] %}<a class="switch" href="{{ '/portal' if mode == 'console' else '/console' }}">{{ 'Client Portal' if mode == 'console' else 'Operations Console' }}</a>{% endif %}<form method="post" action="/logout"><button class="quiet">Sign out</button></form></div></header>
     <main>
       <div class="heading"><div><h1>Document processing overview</h1><p>Monitor uploads, recognition, review, and exports.</p></div><button onclick="document.getElementById('upload').showModal()">Upload documents</button></div>
       <div class="metrics"><article><span>Total documents</span><b>{{ count }}</b></article><article><span>Needs review</span><b>{{ review_count }}</b></article><article><span>Ready to export</span><b>{{ documents|selectattr('status','equalto','confirmed')|list|length }}</b></article><article><span>Tenant isolation</span><b class="green">Active</b></article></div>
