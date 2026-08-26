@@ -1,0 +1,6 @@
+SYNTHETIC TEST DOCUMENT — NOT A CUSTOMER FILE
+Supplier: NorthStar Logistics LLC
+Invoice No: NS-88241
+Invoice Date: 21 Aug 2026
+Currency: USD
+Total: 3601.30

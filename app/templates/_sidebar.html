@@ -1,0 +1,18 @@
+<div class="brand"><b>DI</b><span>Document Hub<small>{{ 'Operations Console' if mode == 'console' else 'Client Portal' }}</small></span></div>
+<nav>
+  {% if mode == 'portal' %}
+  <a class="{{ 'active' if page == 'overview' }}" href="/portal">Home</a>
+  <a class="{{ 'active' if page == 'upload' }}" href="/portal/upload">Upload documents</a>
+  <a class="{{ 'active' if page == 'documents' }}" href="/portal/documents">My documents</a>
+  <a class="{{ 'active' if page == 'confirmations' }}" href="/portal/confirmations">Confirmations</a>
+  {% if membership.role in ['tenant_admin','system_admin'] %}<a class="{{ 'active' if page == 'exports' }}" href="/portal/exports">Exports</a>{% endif %}
+  {% else %}
+  <a class="{{ 'active' if page == 'overview' }}" href="/console">Overview</a>
+  <a class="{{ 'active' if page == 'documents' }}" href="/console/documents">All documents</a>
+  <a class="{{ 'active' if page == 'classification' }}" href="/console/classification">Classification queue</a>
+  <a class="{{ 'active' if page == 'review' }}" href="/console/review">Recognition review</a>
+  <a class="{{ 'active' if page == 'relationships' }}" href="/console/relationships">Document relationships</a>
+  {% if membership.role == 'system_admin' %}<a class="{{ 'active' if page == 'exports' }}" href="/console/exports">Exports</a><a class="{{ 'active' if page == 'types' }}" href="/console/types">Document types</a><a class="{{ 'active' if page == 'settings' }}" href="/console/settings">Settings & audit</a>{% endif %}
+  {% endif %}
+</nav>
+<div class="profile">{{ membership.role }}</div>
