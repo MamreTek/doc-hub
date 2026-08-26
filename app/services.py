@@ -2,11 +2,13 @@ import csv
 import io
 import uuid
 from decimal import Decimal
+from functools import lru_cache
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.extraction import FakeInvoiceExtractor
+from app.config import settings
+from app.extraction import FakeInvoiceExtractor, PaddleInvoiceExtractor
 from app.models import AuditLog, Document, DocumentField, DocumentType, Issue, Job, StoredFile
 from app.storage import LocalStorage
 
@@ -21,14 +23,32 @@ def validate_upload(content_type: str, content: bytes) -> None:
         raise ValueError("File must be between 1 byte and 20 MB")
 
 
+@lru_cache(maxsize=4)
+def _extractor(provider: str, language: str, min_native_text_chars: int):
+    if provider == "paddleocr":
+        return PaddleInvoiceExtractor(language, min_native_text_chars)
+    if provider == "fake":
+        return FakeInvoiceExtractor()
+    raise RuntimeError("Unsupported extraction provider")
+
+
 def process_document(session: Session, document: Document, storage: LocalStorage) -> None:
     file = session.get(StoredFile, document.original_file_id)
-    invoice_type = session.scalar(select(DocumentType).where(DocumentType.code == "invoice"))
-    values = FakeInvoiceExtractor().extract(storage.read(file.storage_key))
+    invoice_type = session.scalar(
+        select(DocumentType).where(
+            DocumentType.tenant_id == document.tenant_id, DocumentType.code == "invoice"
+        )
+    )
+    extractor = _extractor(
+        settings.extraction_provider,
+        settings.ocr_language,
+        settings.ocr_min_native_text_chars,
+    )
+    values = extractor.extract(storage.read(file.storage_key), file.content_type)
     document.document_type_id = invoice_type.id
     document.predicted_type_code = "invoice"
     document.type_confidence = Decimal("0.95")
-    document.parser_version = FakeInvoiceExtractor.version
+    document.parser_version = extractor.version
     has_blocker = False
     for value in values:
         field = DocumentField(
@@ -64,6 +84,18 @@ def process_document(session: Session, document: Document, storage: LocalStorage
                     message="Currency symbol is ambiguous",
                 )
             )
+    extracted_keys = {value.key for value in values}
+    for required_key in {"invoice_number", "total"} - extracted_keys:
+        has_blocker = True
+        session.add(
+            Issue(
+                tenant_id=document.tenant_id,
+                document_id=document.id,
+                rule_code=f"missing_{required_key}",
+                severity="blocking",
+                message=f"Required field {required_key} was not recognized",
+            )
+        )
     document.status = "needs_review" if has_blocker else "ready"
     session.add(
         AuditLog(
@@ -71,7 +103,7 @@ def process_document(session: Session, document: Document, storage: LocalStorage
             action="document.processed",
             resource_type="document",
             resource_id=document.id,
-            metadata_json={"provider": FakeInvoiceExtractor.version},
+            metadata_json={"provider": extractor.version, "field_count": len(values)},
         )
     )
 

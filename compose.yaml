@@ -27,14 +27,19 @@ services:
       timeout: 3s
       retries: 12
   worker:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
     env_file: [.env]
     environment:
       DATABASE_URL: postgresql+psycopg://dochub:${POSTGRES_PASSWORD:-change-me}@db:5432/dochub
     command: ["python", "-m", "app.worker"]
-    volumes: ["document-files:/data/files"]
+    volumes:
+      - document-files:/data/files
+      - paddle-models:/root/.paddlex
     depends_on:
       web: {condition: service_healthy}
 volumes:
   postgres-data:
   document-files:
+  paddle-models:

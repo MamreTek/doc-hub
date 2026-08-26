@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     bootstrap_password: str = "change-me-now"
     bootstrap_tenant: str = "Demo Company"
     download_token_ttl_seconds: int = 300
+    extraction_provider: str = "fake"
+    ocr_language: str = "en"
+    ocr_min_native_text_chars: int = 40
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

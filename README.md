@@ -45,6 +45,12 @@ Development stores immutable files in a Docker volume through `LocalStorage`. Th
 
 Authenticated source-file links use tenant-bound, time-limited signatures. The default lifetime is five minutes and can be changed with `DOWNLOAD_TOKEN_TTL_SECONDS`.
 
+### PaddleOCR
+
+Set `EXTRACTION_PROVIDER=paddleocr` to enable the local CPU OCR worker. Native PDFs are parsed with `pypdf` first; PaddleOCR runs only for images and PDFs without enough embedded text. Configure the recognition model language with `OCR_LANGUAGE` (for example `en`, `fr`, `de`, `es`, `japan`, or `ch`). The first OCR job downloads model files into the persistent `paddle-models` volume, so it is slower than subsequent jobs and requires network access.
+
+The dedicated worker image contains PaddlePaddle and PaddleOCR; the Web image remains small. OCR text is mapped with deterministic invoice rules, and unrecognized required fields create blocking review issues instead of invented values. Keep `EXTRACTION_PROVIDER=fake` for deterministic offline tests.
+
 ## Review and search
 
 The portal filters documents by invoice/party/reference text, status, currency, invoice date, and total range. Operators and reviewers can correct typed fields with a required reason; every correction preserves the previous and final normalized values, actor, and timestamp in append-only field revision records. Authorized reviewers resolve blocking issues before confirmation.
